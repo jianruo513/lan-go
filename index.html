@@ -143,7 +143,7 @@
   }
 
   async function boot(){
-    absorbHash();
+    var justActivated = absorbHash();
     var creds = getCreds();
     if (!creds.k || !creds.code) {
       showBlocked();
@@ -168,17 +168,30 @@
         + '?code=' + encodeURIComponent(creds.code)
         + '&k=' + encodeURIComponent(creds.k);
 
-      pillTxt.textContent = '即将直达 ' + ip;
-      subEl.textContent = '已找到今日内网工作台，正在进入…';
+      pillTxt.textContent = '已找到今日地址 ' + ip;
       btnGo.onclick = function(){ location.replace(target); };
       btnRetry.onclick = boot;
 
-      // 立刻跳转；若 2.5 秒后仍停留（通常因为没连 3F WiFi），显示友好按钮与提示
+      // 首次激活（刚从 #code=...&k=... 进来）时停留，方便先「添加到主屏幕」再点进入；
+      // 以后每天点桌面图标（无 #hash）直接 0.12 秒秒跳进最新内网工作台！
+      if (justActivated) {
+        titleEl.textContent = '专属入口已激活成功';
+        subEl.textContent = '请先点浏览器菜单「添加到主屏幕」（苹果点底部 ↑，安卓点右上角 ⋮），把图标固定到手机桌面；以后每天点图标自动直达，再也不怕跳 IP！';
+        pillEl.style.display = 'inline-flex';
+        pillEl.innerHTML = '<span>✓ 已就绪 · ' + ip + '</span>';
+        btnGo.textContent = '添加到桌面了，立即进入工作台';
+        btnGo.classList.add('show');
+        return;
+      }
+
+      subEl.textContent = '已找到今日内网工作台，正在进入…';
+      // 立刻跳转；若 2.5 秒后仍停留（通常因为没连办公 WiFi），显示友好按钮与提示
       setTimeout(function(){ location.replace(target); }, 120);
       setTimeout(function(){
         titleEl.textContent = '等待连接办公内网 WiFi';
         subEl.textContent = '已拿到今日地址 ' + ip + ':' + port + '。如未能自动打开，请先切换至办公内网 WiFi 后点下方按钮。';
         pillEl.style.display = 'none';
+        btnGo.textContent = '立即进入';
         btnGo.classList.add('show');
         btnRetry.classList.add('show');
       }, 2600);
