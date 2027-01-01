@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#E8F1FC">
+<title>新版工作台预览入口</title>
+<style>
+  :root{
+    --bg:#E8F1FC; --card:#FFFFFF; --blue:#1971E5; --blue-soft:#EAF2FE;
+    --ink:#172235; --ink-2:#5E6E87; --ink-3:#8E9DB5; --line:#E6EEF8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{
+    height:100%;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','PingFang SC',sans-serif;
+    background:linear-gradient(180deg,#ECF4FD 0%,#E3EEF9 100%);color:var(--ink);
+    display:flex;align-items:center;justify-content:center;padding:24px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .card{
+    width:100%;max-width:360px;background:var(--card);border-radius:28px;padding:30px 24px 26px;
+    text-align:center;box-shadow:0 24px 56px rgba(22,64,132,0.13), 0 4px 14px rgba(22,64,132,0.05);
+    border:1px solid rgba(255,255,255,0.9);
+  }
+  .ico{
+    width:58px;height:58px;border-radius:18px;background:var(--blue-soft);color:var(--blue);
+    margin:0 auto 16px;display:flex;align-items:center;justify-content:center;
+  }
+  .ico svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  h1{font-size:18px;font-weight:700;letter-spacing:-0.3px}
+  .sub{font-size:13px;color:var(--ink-2);line-height:1.6;margin-top:8px}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;margin-top:16px;padding:6px 12px;
+    border-radius:999px;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:600;
+  }
+  .spin{
+    width:12px;height:12px;border-radius:50%;border:2px solid rgba(25,113,229,0.25);
+    border-top-color:var(--blue);animation:sp .8s linear infinite;
+  }
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .btn{
+    display:none;width:100%;height:44px;margin-top:18px;border:none;border-radius:14px;
+    background:var(--blue);color:#fff;font-family:inherit;font-size:14.5px;font-weight:700;
+    cursor:pointer;box-shadow:0 10px 22px rgba(25,113,229,0.26);
+  }
+  .btn.show{display:block}
+  .btn.ghost{background:#F1F5F9;color:var(--ink-2);box-shadow:none;margin-top:9px;height:38px;font-size:13px}
+  .tip{
+    margin-top:18px;padding-top:14px;border-top:1px solid var(--line);
+    font-size:11.5px;color:var(--ink-3);line-height:1.6;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="ico">
+    <svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>
+  </div>
+  <h1 id="title">正在打开新版预览</h1>
+  <p class="sub" id="sub">正在获取今日院内最新地址…</p>
+  <div class="pill" id="pill"><span class="spin"></span><span id="pillTxt">连接中</span></div>
+  <button class="btn" id="btnGo">立即进入</button>
+  <button class="btn ghost" id="btnRetry">重新获取地址</button>
+  <div class="tip" id="tip">
+    仅限院内办公 WiFi 访问（演示预览版）。<br>
+    独立跳板入口，不影响正式工作台桌面图标。
+  </div>
+</div>
+
+<script>
+(function(){
+  /*
+   * 新版工作台 V2 独立预览跳板页（零客户数据、零密钥落外网、与正式入口完全隔离）：
+   * 1. 参数仅放在 #hash 中（#code=...&k=... 或 #mode=master&k=...），永不发往外部服务器；
+   * 2. 使用独立存储键 mc_v2preview_*，绝不读写正式工作台 mc_portal_*；
+   * 3. 每次打开读取同源 ip.json（仅含本机最新私有内网 IP 与端口），自动跳转至最新内网地址。
+   */
+  var LS_CODE = 'mc_v2preview_code';
+  var LS_MODE = 'mc_v2preview_mode';
+  var LS_KEY = 'mc_v2preview_k';
+  var TARGET_PATH = '/mobile_hub_v2_mockup.html';
+
+  var titleEl = document.getElementById('title');
+  var subEl = document.getElementById('sub');
+  var pillEl = document.getElementById('pill');
+  var pillTxt = document.getElementById('pillTxt');
+  var btnGo = document.getElementById('btnGo');
+  var btnRetry = document.getElementById('btnRetry');
+
+  function isPrivateIPv4(ip){
+    if (!ip || typeof ip !== 'string') return false;
+    var p = ip.trim().split('.');
+    if (p.length !== 4) return false;
+    var a = Number(p[0]), b = Number(p[1]), c = Number(p[2]), d = Number(p[3]);
+    if ([a,b,c,d].some(function(n){ return !Number.isInteger(n) || n < 0 || n > 255; })) return false;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    return false;
+  }
+
+  function parseAndStoreHash(){
+    var raw = (location.hash || '').replace(/^#/, '');
+    if (!raw) return null;
+    var p = new URLSearchParams(raw);
+    var c = (p.get('code') || '').trim();
+    var m = (p.get('mode') || '').trim();
+    var k = (p.get('k') || '').trim();
+    if (!c && !m && !k) return null;
+    try {
+      if (k) localStorage.setItem(LS_KEY, k);
+      if (c) {
+        localStorage.setItem(LS_CODE, c);
+        localStorage.removeItem(LS_MODE);
+      } else if (m === 'master') {
+        localStorage.setItem(LS_MODE, 'master');
+        localStorage.removeItem(LS_CODE);
+      }
+    } catch(e){}
+    try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+    return { code: c, mode: m, k: k };
+  }
+
+  function getCreds(fromHash){
+    var c = (fromHash && fromHash.code) || '';
+    var m = (fromHash && fromHash.mode) || '';
+    var k = (fromHash && fromHash.k) || '';
+    try {
+      if (!k) k = localStorage.getItem(LS_KEY) || '';
+      if (!c && !m) {
+        c = localStorage.getItem(LS_CODE) || '';
+        m = localStorage.getItem(LS_MODE) || '';
+      }
+    } catch(e){}
+    return { code: c, mode: m, k: k };
+  }
+
+  function showBlocked(){
+    titleEl.textContent = '需要专属预览链接';
+    subEl.textContent = '请点击主管发给你的新版预览专属链接打开。';
+    pillEl.style.display = 'none';
+  }
+
+  async function fetchIpJson(){
+    var r = await fetch('./ip.json?_t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  }
+
+  async function boot(){
+    var fromHash = parseAndStoreHash();
+    var creds = getCreds(fromHash);
+    if (!creds.k || (!creds.code && creds.mode !== 'master')) {
+      showBlocked();
+      return;
+    }
+
+    titleEl.textContent = '正在打开新版预览';
+    subEl.textContent = '正在读取今日院内最新地址…';
+    pillEl.style.display = 'inline-flex';
+    pillTxt.textContent = '获取最新内网地址';
+    btnGo.classList.remove('show');
+    btnRetry.classList.remove('show');
+
+    try {
+      var data = await fetchIpJson();
+      var ip = (data && data.ip || '').trim();
+      var port = Number((data && data.port) || 8080);
+      if (!isPrivateIPv4(ip) || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('内网地址暂未就绪');
+      }
+      var qs = [];
+      if (creds.code) qs.push('code=' + encodeURIComponent(creds.code));
+      qs.push('k=' + encodeURIComponent(creds.k));
+      var target = 'http://' + ip + ':' + port + TARGET_PATH + '?' + qs.join('&');
+
+      pillTxt.textContent = '已找到今日地址 ' + ip;
+      subEl.textContent = '正在进入新版工作台预览…';
+      btnGo.onclick = function(){ location.replace(target); };
+      btnRetry.onclick = boot;
+
+      setTimeout(function(){ location.replace(target); }, 120);
+      setTimeout(function(){
+        titleEl.textContent = '等待连接院内办公 WiFi';
+        subEl.textContent = '已拿到最新地址 ' + ip + ':' + port + '。如未自动进入，请确认手机已连医院办公 WiFi 且主管电脑已开机，再点下方按钮。';
+        pillEl.style.display = 'none';
+        btnGo.textContent = '立即进入预览';
+        btnGo.classList.add('show');
+        btnRetry.classList.add('show');
+      }, 2600);
+    } catch (e) {
+      titleEl.textContent = '暂时未拿到最新地址';
+      subEl.textContent = '请检查手机网络后重试（' + (e && e.message || '网络波动') + '）。';
+      pillEl.style.display = 'none';
+      btnRetry.onclick = boot;
+      btnRetry.classList.add('show');
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
