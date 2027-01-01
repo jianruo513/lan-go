@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="快捷工作台">
 <meta name="theme-color" content="#E8F1FC">
-<link rel="manifest" href="./manifest.json?v=20261229a">
+<link rel="manifest" href="./manifest.json?v=20270101a">
 <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png?v=20261229a">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=20261229a">
 <title>快捷工作台</title>
@@ -52,6 +52,15 @@
   }
   .btn.show{display:block}
   .btn.ghost{background:#F1F5F9;color:var(--ink-2);box-shadow:none;margin-top:9px;height:38px;font-size:13px}
+  .act-box{display:none;margin-top:16px;text-align:left}
+  .act-box.show{display:block}
+  .act-inp{
+    width:100%;height:42px;padding:0 12px;border-radius:12px;
+    border:1.5px solid #D5E2F4;background:#F7FAFF;color:var(--ink);
+    font-family:inherit;font-size:13px;outline:none;
+  }
+  .act-inp:focus{border-color:var(--blue);background:#fff}
+  .act-err{margin-top:6px;font-size:12px;color:#E11D48;min-height:16px}
   .tip{
     margin-top:18px;padding-top:14px;border-top:1px solid var(--line);
     font-size:11.5px;color:var(--ink-3);line-height:1.6;
@@ -66,6 +75,11 @@
   <h1 id="title">正在连接内网入口</h1>
   <p class="sub" id="sub">正在获取今日局域网工作台地址…</p>
   <div class="pill" id="pill"><span class="spin"></span><span id="pillTxt">连接中</span></div>
+  <div class="act-box" id="actBox">
+    <input class="act-inp" id="actInput" type="text" placeholder="粘贴主管私发的专属链接到这里…">
+    <div class="act-err" id="actErr"></div>
+    <button class="btn show" id="btnActivate" style="margin-top:8px">激活并进入工作台</button>
+  </div>
   <button class="btn" id="btnGo">立即进入</button>
   <button class="btn ghost" id="btnRetry">重新获取地址</button>
   <div class="tip" id="tip">
@@ -92,6 +106,18 @@
   var pillTxt = document.getElementById('pillTxt');
   var btnGo = document.getElementById('btnGo');
   var btnRetry = document.getElementById('btnRetry');
+  var actBox = document.getElementById('actBox');
+  var actInput = document.getElementById('actInput');
+  var actErr = document.getElementById('actErr');
+  var btnActivate = document.getElementById('btnActivate');
+
+  function isStandaloneMode(){
+    try {
+      if (window.navigator && window.navigator.standalone === true) return true;
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+    } catch(e){}
+    return false;
+  }
 
   function isPrivateIPv4(ip){
     if (!ip || typeof ip !== 'string') return false;
@@ -105,38 +131,76 @@
     return false;
   }
 
-  function absorbHash(){
-    var raw = (location.hash || '').replace(/^#/, '');
-    if (!raw) return false;
-    var p = new URLSearchParams(raw);
-    var c = (p.get('code') || '').trim();
-    var k = (p.get('k') || '').trim();
-    var path = (p.get('path') || '').trim();
-    var changed = false;
-    if (c) { try { localStorage.setItem(LS_CODE, c); } catch(e){} changed = true; }
-    if (k) { try { localStorage.setItem(LS_KEY, k); } catch(e){} changed = true; }
-    if (path && path.charAt(0) === '/') { try { localStorage.setItem(LS_PATH, path); } catch(e){} }
-    if (changed) {
-      try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+  function extractCredsFromString(str){
+    var s = (str || '').trim();
+    if (!s) return null;
+    var parts = [];
+    var hi = s.indexOf('#');
+    if (hi >= 0) parts.push(s.slice(hi + 1));
+    var qi = s.indexOf('?');
+    if (qi >= 0) parts.push(s.slice(qi + 1, hi >= 0 && hi > qi ? hi : undefined));
+    if (!parts.length) parts.push(s.replace(/^[#?]/, ''));
+    var c = '', k = '', path = '';
+    for (var i = 0; i < parts.length; i++) {
+      var p = new URLSearchParams(parts[i]);
+      if (!c) c = (p.get('code') || '').trim();
+      if (!k) k = (p.get('k') || '').trim();
+      if (!path) path = (p.get('path') || '').trim();
     }
+    if (!c && !k && !path) return null;
+    return { code: c, k: k, path: path };
+  }
+
+  function saveCreds(creds){
+    if (!creds) return false;
+    var changed = false;
+    if (creds.code) { try { localStorage.setItem(LS_CODE, creds.code); } catch(e){} changed = true; }
+    if (creds.k) { try { localStorage.setItem(LS_KEY, creds.k); } catch(e){} changed = true; }
+    if (creds.path && creds.path.charAt(0) === '/') { try { localStorage.setItem(LS_PATH, creds.path); } catch(e){} }
     return changed;
   }
 
-  function getCreds(){
-    var c = '', k = '', path = '/hub-mobile.html';
+  function absorbHash(){
+    var raw = (location.hash || '').replace(/^#/, '');
+    if (!raw) return null;
+    var creds = extractCredsFromString('#' + raw);
+    if (!creds) return null;
+    saveCreds(creds);
+    // 2027-01-01 根治 iOS 主屏幕沙盒隔离：刻意保留地址栏 #code=...&k=... 不清空，
+    // 这样在 iPhone Safari 点「添加到主屏幕」时，系统会把专属码一并写进桌面图标书签；
+    // 且 # 后的参数永远留在手机本地，绝不发往外部服务器。
+    return creds;
+  }
+
+  function getCreds(fromHash){
+    var c = (fromHash && fromHash.code) || '';
+    var k = (fromHash && fromHash.k) || '';
+    var path = (fromHash && fromHash.path) || '';
     try {
-      c = localStorage.getItem(LS_CODE) || '';
-      k = localStorage.getItem(LS_KEY) || '';
-      path = localStorage.getItem(LS_PATH) || '/hub-mobile.html';
+      if (!c) c = localStorage.getItem(LS_CODE) || '';
+      if (!k) k = localStorage.getItem(LS_KEY) || '';
+      if (!path) path = localStorage.getItem(LS_PATH) || '/hub-mobile.html';
     } catch(e){}
-    if (path.charAt(0) !== '/') path = '/hub-mobile.html';
+    if (!path || path.charAt(0) !== '/') path = '/hub-mobile.html';
     return { code: c, k: k, path: path };
   }
 
   function showBlocked(){
     titleEl.textContent = '需要专属激活链接';
-    subEl.textContent = '本机尚未激活工作台权限。请点击主管私发给你的专属激活链接打开一次，之后即可永久一键直达。';
+    subEl.textContent = '请粘贴主管私发给你的专属激活链接并点下方按钮（只需激活一次，之后点图标永久直达）。';
     pillEl.style.display = 'none';
+    actBox.classList.add('show');
+    btnActivate.onclick = function(){
+      var parsed = extractCredsFromString(actInput.value);
+      if (!parsed || !parsed.code || !parsed.k) {
+        actErr.textContent = '链接格式不完整，请完整复制主管发的专属链接再试';
+        return;
+      }
+      actErr.textContent = '';
+      saveCreds(parsed);
+      actBox.classList.remove('show');
+      boot();
+    };
   }
 
   async function fetchIpJson(){
@@ -148,12 +212,15 @@
   }
 
   async function boot(){
-    var justActivated = absorbHash();
-    var creds = getCreds();
+    var hashCreds = absorbHash();
+    var justActivated = Boolean(hashCreds && hashCreds.code && hashCreds.k);
+    var standalone = isStandaloneMode();
+    var creds = getCreds(hashCreds);
     if (!creds.k || !creds.code) {
       showBlocked();
       return;
     }
+    actBox.classList.remove('show');
 
     titleEl.textContent = '正在连接内网入口';
     subEl.textContent = '正在读取今日局域网门牌…';
@@ -177,9 +244,9 @@
       btnGo.onclick = function(){ location.replace(target); };
       btnRetry.onclick = boot;
 
-      // 首次激活（刚从 #code=...&k=... 进来）时停留，方便先「添加到主屏幕」再点进入；
-      // 以后每天点桌面图标（无 #hash）直接 0.12 秒秒跳进最新内网工作台！
-      if (justActivated) {
+      // 在浏览器里首次打开专属链接时停留，方便先点「添加到主屏幕」（此时地址栏完整保留 #code=...&k=...）；
+      // 若是从手机桌面图标（standalone 模式）打开，哪怕图标网址里带着 #code=...&k=... 也直接 0.12 秒秒跳进工作台！
+      if (justActivated && !standalone) {
         titleEl.textContent = '专属入口已激活成功';
         subEl.textContent = '请先点浏览器菜单「添加到主屏幕」（苹果点底部 ↑，安卓点右上角 ⋮），把图标固定到手机桌面；以后每天点图标自动直达，再也不怕跳 IP！';
         pillEl.style.display = 'inline-flex';
