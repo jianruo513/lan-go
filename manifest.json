@@ -1,7 +1,6 @@
 {
   "name": "快捷工作台",
   "short_name": "快捷工作台",
-  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
